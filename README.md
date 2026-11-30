@@ -1,62 +1,87 @@
-# 机器视觉表面缺陷检测
+# 工业表面缺陷检测
 
-> **中文说明**：用经典图像处理与深度学习方法识别工业制品的表面缺陷。
-> 这是早期整理的项目，代码与完整说明保留在下方的英文文档中；属于个人练习，不是量产成果。
+一条用纯 numpy 写出来的经典视觉流水线：自己合成带光照不均与噪声的工件表面灰度图，把暗斑、亮斑、划痕找出来，再按 IoU / Precision / Recall / F1 评估结果。没有 OpenCV，没有训练数据，也没有深度学习模型——每一步都能拆开看。
 
----
+写它想回答的问题是：**光照不均的时候，为什么不能简单地对整幅图设一个阈值？**
 
-## 原始说明（英文）
+## 流水线
 
-Automated surface defect detection for industrial manufacturing using classical computer vision and deep learning.
+```
+大尺度背景估计（高斯 sigma=45） -> 差分 -> 阈值分割
+-> 开运算去孤立噪点 -> 8 连通域标记 -> 面积过滤 -> 缺陷框
+```
 
-## Features
+关键是**背景尺度要远大于缺陷尺度**：缺陷半径 7–11 px，背景核 sigma=45，于是缺陷在背景估计里被平均掉，差分图里留下的才是缺陷本身。高斯模糊、腐蚀、膨胀、连通域全部手写，边界处对有效像素重新归一化核权重，避免边缘出现伪影（这一步不做的话，线性光照梯度在图边上会被算成一条假缺陷）。
 
-- **Surface Defect Detection** - Scratches, dents, cracks, porosity, and discoloration
-- **Multi-Method Pipeline** - Traditional CV (edge detection, morphological ops) + CNN classification
-- **Real-Time Capable** - Optimized inference pipeline achieving ~30 FPS on RTX 3060
-- **Defect Classification** - 7-class classifier trained on synthetic + real industrial data
-- **Measurement** - Pixel-to-mm calibration for defect sizing
-- **Report Generation** - CSV/PDF inspection reports with defect maps
-- **Visual Feedback** - Annotated images with bounding boxes and severity scores
+评估按缺陷框做一对一贪心匹配（bbox IoU ≥ 0.3 算命中），同时给 mask 级 IoU / Dice 和质心定位误差。
 
-## Quick Start
+## 对照组
+
+`detect_global_threshold` 拿全图均值当背景直接设阈值。为了公平，实验里让它**在每个噪声档位扫描 7 个阈值取 F1 最好的那个**；本方法参数全程固定（`sigma_bg=45, thr=0.06, open_k=3, min_area=25`）。即便这样让着它，结论依然清楚。
+
+## 结果
+
+合成图 240×320，固定 4 处缺陷（暗斑、亮斑、划痕、小暗斑），随机种子 42，光照梯度为 x 方向 0.14、y 方向 0.07。数字由 `python run_experiments.py` 实跑生成，写入 `results/metrics.json`。
+
+| 噪声 sigma | 本方法 F1 / IoU / FP / FN | 全局阈值（最优阈值）F1 / IoU / FP / FN | 基线选中阈值 |
+| --- | --- | --- | --- |
+| 0.005 | **1.00** / 0.67 / 0 / 0 | 0.75 / 0.51 / 1 / 1 | 0.11 |
+| 0.010 | **1.00** / 0.65 / 0 / 0 | 0.86 / 0.49 / 0 / 1 | 0.11 |
+| 0.020 | **1.00** / 0.57 / 0 / 0 | 0.75 / 0.45 / 1 / 1 | 0.11 |
+| 0.035 | **1.00** / 0.50 / 0 / 0 | 0.50 / 0.36 / 2 / 2 | 0.11 |
+| 0.050 | 0.67 / 0.42 / 2 / 1 | 0.44 / 0.37 / 3 / 2 | 0.09 |
+| 0.080 | 0.31 / 0.26 / 7 / 2 | 0.29 / 0.20 / 2 / 3 | 0.11 |
+
+FP 是误报框数，FN 是漏检缺陷数。
+
+## 从结果里读出的东西
+
+- **光照不均下，局部背景估计是必须的**：基线被迫把阈值抬到 0.11 才压得住亮侧，代价是缺陷边缘被削掉，IoU 只有 0.45–0.51；本方法在噪声 ≤0.035 时 F1 稳定 1.00、零误报零漏检。
+- **阈值法不是「调参就能救」**：这里已经给了它 7 个候选阈值、逐档挑最优，它仍然输。问题出在「用一个全局常数描述背景」这个假设，不是阈值大小。
+- **IoU 比 F1 更早暴露退化**：噪声从 0.005 涨到 0.035，F1 一直是 1.00，IoU 却从 0.67 掉到 0.50——分割边界在变毛糙，但框还套得上。只看 F1 会以为一切正常，这是产线上很危险的误判。
+- **这套方法的上限在噪声约 0.05**：再往上，孤立噪点连成片，开运算 + 面积过滤压不住，误报迅速增加（0.08 时 7 个 FP）。此时该换的是去噪环节，而不是继续调阈值。
+
+图在 `results/`：`fig_robustness.png` 是 F1 / IoU 随噪声的曲线，`fig_detection.png` 是原图、真值、本方法、基线四联叠加对比。
+
+## 快速开始
 
 ```bash
 pip install -r requirements.txt
-python inspect.py --image sample.jpg --method hybrid
-python inspect.py --batch input_folder/ --output results/
+
+python -m unittest discover -s tests -v     # 25 个单元测试
+python run_experiments.py                    # 复现上面的表格与图
+python examples/demo.py                      # 单张图的最小示例
 ```
 
-## Performance
+作为库使用：
 
-| Method | Precision | Recall | F1-Score | Inference (ms) |
-|--------|-----------|--------|----------|-----------------|
-| Edge Detection | 0.82 | 0.75 | 0.78 | 12 |
-| Morphological | 0.79 | 0.81 | 0.80 | 8 |
-| CNN (MobileNetV2) | 0.94 | 0.91 | 0.92 | 35 |
-| Hybrid Pipeline | 0.95 | 0.93 | 0.94 | 45 |
+```python
+from vision import synth_surface, detect, evaluate
 
-## Project Structure
-
-```
-.
-+-- inspect.py                # Main inspection entry point
-+-- detectors/                # Defect detection algorithms
-|   +-- edge_based.py
-|   +-- morphology.py
-|   +-- cnn_model.py
-+-- preprocessing.py          # Image preprocessing pipeline
-+-- calibration.py            # Pixel-to-mm calibration
-+-- reporter.py               # Report generation
-+-- models/
-|   +-- pretrained/           # Pre-trained weights
-+-- examples/
-|   +-- sample_scratch.jpg
-|   +-- sample_dent.jpg
-+-- tests/
-    +-- test_detectors.py
+image, gt, _ = synth_surface(noise_sigma=0.02, seed=42)
+result = detect(image)
+print(evaluate(gt, result))
 ```
 
-## License
+`detect` 会一并返回背景估计、差分图、候选二值图和标签图，方便逐步排查误检来源。
 
-MIT - see [LICENSE](LICENSE).
+## 目录结构
+
+```
+vision.py            合成数据、图像操作、连通域、检测器、评估指标
+run_experiments.py   CLI：6 档噪声实验、基线阈值扫描、出图、写 metrics.json
+tests/               unittest 测试（含边界卷积、形态学、匹配正确性）
+examples/demo.py     最小调用示例
+results/             运行产物：2 张图 + metrics.json
+```
+
+## 适用边界
+
+- 只处理**合成灰度图**上的三类缺陷，不覆盖纹理背景、反光金属面、多光源与透视畸变；没有深度学习模型，也没有产线实测数据。
+- 背景必须是**低频缓变**的。如果光照变化的空间尺度接近缺陷尺寸，大尺度高斯会把缺陷一起平滑掉，方法就失效——这正是最初把 `sigma_bg` 设成 12 时踩过的坑。
+- 评估里的 IoU / F1 用于**方法对比**，不是任何设备的验收指标。
+- 连通域用 8 连通；若缺陷本身细到 1 px 且带断裂，需要先做闭运算或改连通规则。
+
+## 数据与许可
+
+图像由 `numpy.random.default_rng(42)` 生成，种子与参数写在 `run_experiments.py` 顶部，换机器可复现。代码采用 MIT 许可。
