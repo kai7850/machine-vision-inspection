@@ -1,4 +1,11 @@
-# Machine Vision Inspection System
+# 机器视觉表面缺陷检测
+
+> **中文说明**：用经典图像处理与深度学习方法识别工业制品的表面缺陷。
+> 这是早期整理的项目，代码与完整说明保留在下方的英文文档中；属于个人练习，不是量产成果。
+
+---
+
+## 原始说明（英文）
 
 Automated surface defect detection for industrial manufacturing using classical computer vision and deep learning.
 
