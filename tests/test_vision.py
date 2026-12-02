@@ -9,9 +9,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vision import (  # noqa: E402
-    synth_surface, gaussian_blur, erode, dilate, opening,
+    synth_surface, gaussian_blur, erode, dilate, opening, closing,
     connected_components, detect, detect_global_threshold,
     bbox_iou, mask_iou, mask_dice, match_detections, evaluate,
+    BROKEN_SCRATCH_DEFECTS,
 )
 
 
@@ -180,6 +181,110 @@ class TestDetector(unittest.TestCase):
         for key in ("background", "diff", "candidates", "pred_mask", "labels", "detections"):
             self.assertIn(key, r)
         self.assertEqual(r["background"].shape, img.shape)
+
+
+class TestClosingAndLinking(unittest.TestCase):
+    """新增的闭运算与扩展连通邻接：单元级验证，不依赖合成图效果。"""
+
+    def test_closing_bridges_1px_gap(self):
+        m = np.zeros((7, 21), bool)
+        m[3, :10] = True
+        m[3, 11:] = True                      # x=10 是 1 px 缺口
+        _, c0 = connected_components(m, 8, min_area=1)
+        self.assertEqual(len(c0), 2)
+        _, c1 = connected_components(closing(m, 3), 8, min_area=1)
+        self.assertEqual(len(c1), 1)
+
+    def test_closing_preserves_solid_block(self):
+        m = np.zeros((9, 9), bool)
+        m[3:6, 3:6] = True
+        self.assertTrue(np.array_equal(closing(m, 3), m))
+
+    def test_closing_k1_is_identity(self):
+        m = np.zeros((7, 7), bool)
+        m[2:5, 2:5] = True
+        self.assertTrue(np.array_equal(closing(m, 1), m))
+
+    def test_link_radius_merges_distant_pixels(self):
+        m = np.zeros((5, 9), bool)
+        m[2, 2] = True
+        m[2, 5] = True                        # 相距 3 px
+        _, c1 = connected_components(m, 8, min_area=1, link_radius=1)
+        _, c3 = connected_components(m, 8, min_area=1, link_radius=3)
+        self.assertEqual(len(c1), 2)
+        self.assertEqual(len(c3), 1)
+
+    def test_bad_link_radius(self):
+        with self.assertRaises(ValueError):
+            connected_components(np.zeros((3, 3), bool), link_radius=0)
+
+    def test_pred_mask_only_keeps_filtered_components(self):
+        img, _, _ = synth_surface(shape=(120, 160), noise_sigma=0.02, seed=3)
+        r = detect(img)
+        self.assertEqual(int(r["pred_mask"].sum()),
+                         sum(c["area"] for c in r["detections"]))
+        self.assertIn("cleaned", r)
+        self.assertIn("bridged", r)
+
+
+class TestBrokenScratch(unittest.TestCase):
+    """1 px 细长断裂划痕：断口只在成像里，真值连续。"""
+
+    def _case(self):
+        return synth_surface(defects=BROKEN_SCRATCH_DEFECTS,
+                             noise_sigma=0.02, seed=42)
+
+    def test_gt_is_continuous_while_image_has_gaps(self):
+        img, gt, specs = synth_surface(defects=BROKEN_SCRATCH_DEFECTS,
+                                       noise_sigma=0.0, seed=42)
+        clean, _, _ = synth_surface(defects=[], noise_sigma=0.0, seed=42)
+        _, comps = connected_components(gt, 8, min_area=1)
+        self.assertEqual(len(comps), 1)                    # 真值一条连续线
+        self.assertEqual(specs[0]["kind"], "broken_scratch")
+        dark = np.abs(img - clean) > 0.1
+        self.assertGreater(gt.sum(), dark.sum())           # 图上确实被挖了断口
+        self.assertGreater(dark.sum(), 200)                # 线主体仍在
+
+    def test_default_misses_the_whole_line(self):
+        img, gt, _ = self._case()
+        m = evaluate(gt, detect(img))
+        self.assertEqual(m["f1"], 0.0)
+        self.assertEqual(m["n_pred"], 0)
+        self.assertEqual(m["fn"], 1)
+
+    def test_opening_only_segmentation_good_but_detection_fails(self):
+        img, gt, _ = self._case()
+        m = evaluate(gt, detect(img, open_k=1))
+        self.assertGreater(m["mask_iou"], 0.95)           # 分割几乎完美
+        self.assertEqual(m["f1"], 0.0)                    # 但碎成多段、一个都没命中
+        self.assertGreater(m["n_pred"], 1)
+
+    def test_link_radius_recovers_single_defect(self):
+        img, gt, _ = self._case()
+        m = evaluate(gt, detect(img, open_k=1, link_radius=3))
+        self.assertEqual(m["f1"], 1.0)
+        self.assertEqual((m["tp"], m["fp"], m["fn"]), (1, 0, 0))
+        self.assertEqual(m["n_pred"], 1)
+        self.assertGreater(m["mask_iou"], 0.95)
+
+    def test_close_k_only_partially_recovers(self):
+        img, gt, _ = self._case()
+        m = evaluate(gt, detect(img, open_k=1, close_k=3))
+        self.assertGreater(m["f1"], 0.0)
+        self.assertLess(m["f1"], 1.0)
+        self.assertGreater(m["n_pred"], 1)
+
+    def test_low_noise_f1_not_regressed(self):
+        img, gt, _ = synth_surface(noise_sigma=0.01, seed=42)
+        m = evaluate(gt, detect(img))
+        self.assertEqual(m["f1"], 1.0)
+        self.assertEqual((m["fp"], m["fn"]), (0, 0))
+
+    def test_detect_returns_bridge_intermediates(self):
+        img, _, _ = self._case()
+        r = detect(img, open_k=1, close_k=3)
+        self.assertEqual(r["bridged"].shape, img.shape)
+        self.assertEqual(r["cleaned"].shape, img.shape)
 
 
 if __name__ == "__main__":

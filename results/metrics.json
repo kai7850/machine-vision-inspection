@@ -1,5 +1,5 @@
 {
-  "description": "表面缺陷检测：6 档噪声下局部背景抑制与全局阈值基线的对比",
+  "description": "表面缺陷检测：6 档噪声对比 + 1 px 断裂划痕消融",
   "seed": 42,
   "image_shape": [
     240,
@@ -20,7 +20,7 @@
     0.18,
     0.22
   ],
-  "note": "合成灰度图；基线在每个噪声档位扫描阈值取 F1 最优，本方法参数固定",
+  "note": "合成灰度图；基线在每个噪声档位扫描阈值取 F1 最优，本方法参数固定；断裂实验见 broken_scratch",
   "results": [
     {
       "noise_sigma": 0.005,
@@ -46,8 +46,8 @@
         "precision": 0.75,
         "recall": 0.75,
         "f1": 0.75,
-        "mask_iou": 0.5077,
-        "mask_dice": 0.6735,
+        "mask_iou": 0.5127,
+        "mask_dice": 0.6779,
         "mean_localization_error_px": 1.889
       },
       "baseline_best_thr": 0.11
@@ -76,8 +76,8 @@
         "precision": 1.0,
         "recall": 0.75,
         "f1": 0.8571,
-        "mask_iou": 0.4889,
-        "mask_dice": 0.6567,
+        "mask_iou": 0.494,
+        "mask_dice": 0.6613,
         "mean_localization_error_px": 1.902
       },
       "baseline_best_thr": 0.11
@@ -106,8 +106,8 @@
         "precision": 0.75,
         "recall": 0.75,
         "f1": 0.75,
-        "mask_iou": 0.4499,
-        "mask_dice": 0.6206,
+        "mask_iou": 0.4526,
+        "mask_dice": 0.6231,
         "mean_localization_error_px": 4.824
       },
       "baseline_best_thr": 0.11
@@ -136,8 +136,8 @@
         "precision": 0.5,
         "recall": 0.5,
         "f1": 0.5,
-        "mask_iou": 0.3578,
-        "mask_dice": 0.527,
+        "mask_iou": 0.3236,
+        "mask_dice": 0.489,
         "mean_localization_error_px": 0.603
       },
       "baseline_best_thr": 0.11
@@ -153,8 +153,8 @@
         "precision": 0.6,
         "recall": 0.75,
         "f1": 0.6667,
-        "mask_iou": 0.4185,
-        "mask_dice": 0.59,
+        "mask_iou": 0.4157,
+        "mask_dice": 0.5873,
         "mean_localization_error_px": 1.651
       },
       "baseline": {
@@ -166,8 +166,8 @@
         "precision": 0.4,
         "recall": 0.5,
         "f1": 0.4444,
-        "mask_iou": 0.3685,
-        "mask_dice": 0.5386,
+        "mask_iou": 0.3506,
+        "mask_dice": 0.5192,
         "mean_localization_error_px": 0.605
       },
       "baseline_best_thr": 0.09
@@ -183,8 +183,8 @@
         "precision": 0.2222,
         "recall": 0.5,
         "f1": 0.3077,
-        "mask_iou": 0.2574,
-        "mask_dice": 0.4094,
+        "mask_iou": 0.2628,
+        "mask_dice": 0.4162,
         "mean_localization_error_px": 1.125
       },
       "baseline": {
@@ -196,11 +196,135 @@
         "precision": 0.3333,
         "recall": 0.25,
         "f1": 0.2857,
-        "mask_iou": 0.1966,
-        "mask_dice": 0.3286,
+        "mask_iou": 0.1738,
+        "mask_dice": 0.2961,
         "mean_localization_error_px": 0.602
       },
       "baseline_best_thr": 0.11
     }
-  ]
+  ],
+  "broken_scratch": {
+    "noise_sigma": 0.02,
+    "gt_pixels": 253,
+    "note": "断口只从成像里挖掉，真值仍是连续一条；同一张图逐项开关形态学与连通规则",
+    "configs": [
+      {
+        "config": "A 默认（open_k=3）",
+        "params": {},
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 0,
+          "tp": 0,
+          "fp": 0,
+          "fn": 1,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "mask_iou": 0.0,
+          "mask_dice": 0.0,
+          "mean_localization_error_px": null
+        }
+      },
+      {
+        "config": "B 只关开运算",
+        "params": {
+          "open_k": 1
+        },
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 4,
+          "tp": 0,
+          "fp": 4,
+          "fn": 1,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "mask_iou": 0.9881,
+          "mask_dice": 0.994,
+          "mean_localization_error_px": null
+        }
+      },
+      {
+        "config": "C 闭运算桥接 close_k=3",
+        "params": {
+          "open_k": 1,
+          "close_k": 3
+        },
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 2,
+          "tp": 1,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.6667,
+          "mask_iou": 0.9655,
+          "mask_dice": 0.9825,
+          "mean_localization_error_px": 28.438
+        }
+      },
+      {
+        "config": "D 连通半径 link_radius=2",
+        "params": {
+          "open_k": 1,
+          "link_radius": 2
+        },
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 2,
+          "tp": 1,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.6667,
+          "mask_iou": 0.9881,
+          "mask_dice": 0.994,
+          "mean_localization_error_px": 26.817
+        }
+      },
+      {
+        "config": "E 连通半径 link_radius=3",
+        "params": {
+          "open_k": 1,
+          "link_radius": 3
+        },
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 1,
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "mask_iou": 0.9804,
+          "mask_dice": 0.9901,
+          "mean_localization_error_px": 0.024
+        }
+      },
+      {
+        "config": "F 闭运算+连通半径",
+        "params": {
+          "open_k": 1,
+          "close_k": 3,
+          "link_radius": 3
+        },
+        "metrics": {
+          "n_gt": 1,
+          "n_pred": 1,
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "mask_iou": 0.9655,
+          "mask_dice": 0.9825,
+          "mean_localization_error_px": 0.848
+        }
+      }
+    ]
+  }
 }
